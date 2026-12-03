@@ -1142,9 +1142,8 @@
             }
 
             if (usageType === 'personal' && studio === 'A') {
-                // 個人利用は時間帯按分なし（全時間 500円/2h + 250円/h）
-                price = 500;
-                if (duration > 2) price += (duration - 2) * 250;
+                // 個人利用は時間帯按分なし（★2026-12-03 1時間から：250円/h・以降30分125円）
+                price = duration * 250;
             } else {
                 // ★B5: 時間帯按分（案A：純粋按分）
                 //   深夜と通常の両方を含む跨ぎ予約は、それぞれの時間単価で計算
@@ -1168,16 +1167,8 @@
                 let dayPrice = 0;
 
                 if (dayHours > 0) {
-                    if (!isMember) {
-                        // ★2026-11-15 一般：1時間から・以降30分単位（時間単価×利用時間、2h縛りなし）
-                        dayPrice = dayHours * dayHourly;
-                    } else if (nightHours === 0) {
-                        // メンバー・通常時間のみ：base 2h縛りを適用
-                        dayPrice = dayHours <= 2 ? dayBase : dayBase + (dayHours - 2) * dayHourly;
-                    } else {
-                        // 跨ぎ予約：通常時間部分も時間単価で按分（base縛りなし）
-                        dayPrice = dayHours * dayHourly;
-                    }
+                    // ★2026-11-15 一般、★2026-12-03 メンバーも：1時間から・以降30分単位（時間単価×利用時間、2h縛りなし）
+                    dayPrice = dayHours * dayHourly;
                 }
 
                 price = nightPrice + dayPrice;
