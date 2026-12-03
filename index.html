@@ -1101,10 +1101,10 @@
             return { nightHours: nightHalves / 2, dayHours: dayHalves / 2 };
         }
 
-        // ★2026-11-15 利用時間の選択肢：一般は1時間から30分単位、メンバーは従来どおり1時間単位
+        // ★2026-11-15 利用時間の選択肢：1時間から30分単位（★2026-12-03 メンバーも30分単位に）
         function buildDurationOptions() {
             const sel = document.getElementById('duration');
-            const step = (userType === 'member') ? 1 : 0.5;
+            const step = 0.5;
             const prev = parseFloat(sel.value) || 2;
             let html = '';
             for (let h = 1; h <= 6; h += step) {
