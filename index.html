@@ -614,6 +614,7 @@
                 <button class="btn-primary" id="bookingSubmitBtn" onclick="submitBooking()">予約確定</button>
             </div>
             <div id="gpayBtnWrap" style="display:none; margin-top:12px; height:48px;"></div>
+            <div id="apayBtnWrap" style="display:none; margin-top:12px;"><div class="ids-apay-btn" role="button" lang="ja" aria-label="Apple Pay で支払う" onclick="idsOnApplePayClick()"></div></div>
         </div>
     </div>
 
@@ -1178,12 +1179,15 @@
         }
 
         // 予約送信（新フロー：仮押さえ → 決済ページへ遷移）
-        function submitBooking(gpayToken) {
+        function submitBooking(gpayToken, apay) {
+            // ★2026-12 Apple Pay：支払いシートを閉じるための関数（成功/失敗を伝える）
+            const apayDone = (apay && typeof apay.done === 'function') ? apay.done : function () {};
             const name = document.getElementById('customerName').value;
             const email = document.getElementById('customerEmail').value;
             const phone = document.getElementById('customerPhone').value;
 
             if (!name || !email || !phone) {
+                apayDone(false);
                 alert('全ての項目を入力してください');
                 return;
             }
@@ -1192,6 +1196,7 @@
             //   決済だけ成立してPINが発行されない事故があったため
             const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
             if (!EMAIL_RE.test(email.trim())) {
+                apayDone(false);
                 alert('メールアドレスの形式をご確認ください。\nカギの情報をお送りするため、正しいアドレスが必要です。');
                 return;
             }
@@ -1212,6 +1217,8 @@
             };
             // ★2026-11 Google Pay：支払いシートで受け取ったトークン（Base64）
             if (gpayToken) data.gpayToken = gpayToken;
+            // ★2026-12 Apple Pay：支払いシートで受け取ったトークン（Base64）
+            if (apay && apay.token) data.apayToken = apay.token;
 
             // メンバーの場合はトークンを添付（GAS側で偽装ブロック）
             if (userType === 'member' && memberToken) {
@@ -1250,6 +1257,7 @@
             .then(response => response.json())
             .then(result => {
                 console.log('create_pending 結果:', result);
+                apayDone(result.status === 'PAID');
 
                 if (result.status === 'PENDING_PAYMENT') {
                     // 仮押さえ成功 → 決済ページへ自動遷移（fincodeは決済URLへそのまま移動）
@@ -1279,6 +1287,7 @@
                 restoreButtons();
             })
             .catch(error => {
+                apayDone(false);
                 idsShowOverlay(false);
                 console.error('送信エラー:', error);
                 alert('予約送信に失敗しました。\nもう一度お試しください。');
@@ -1449,7 +1458,7 @@
         function idsLoadPayConfig() {
             fetch(API_URL + '?action=pay_config', { cache: 'no-store' })
                 .then(function (r) { return r.json(); })
-                .then(function (cfg) { IDS_PAY.cfg = cfg; idsInitGooglePay(); })
+                .then(function (cfg) { IDS_PAY.cfg = cfg; idsInitGooglePay(); idsInitApplePay(); })
                 .catch(function () {});
         }
 
@@ -1464,6 +1473,74 @@
                 } catch (e) { return false; }
             }
             return false;
+        }
+
+        // ★2026-12 Apple Pay：表示してよいか（trial は ?paytest=1 の人だけ）
+        function idsApayAllowed() {
+            const c = IDS_PAY.cfg;
+            if (!c || !c.apayValidateUrl) return false;
+            if (c.apay === 'on') return true;
+            if (c.apay === 'trial') {
+                try {
+                    if (/[?&]paytest=1/.test(location.search)) sessionStorage.setItem('ids_paytest', '1');
+                    return sessionStorage.getItem('ids_paytest') === '1';
+                } catch (e) { return false; }
+            }
+            return false;
+        }
+
+        function idsInitApplePay() {
+            try {
+                if (!idsApayAllowed() || !window.ApplePaySession || !ApplePaySession.canMakePayments()) return;
+            } catch (e) { return; }
+            const sel = document.getElementById('paymentMethod');
+            if (sel && !sel.querySelector('option[value="applepay"]')) {
+                const o = document.createElement('option');
+                o.value = 'applepay';
+                o.textContent = 'Apple Pay';
+                sel.appendChild(o);
+            }
+        }
+
+        function idsOnApplePayClick() {
+            if (!window.ApplePaySession || !IDS_PAY.cfg || !IDS_PAY.cfg.apayValidateUrl || !idsValidateBookingForm()) return;
+            const amount = String(parseInt(String(document.getElementById('priceDisplay').textContent).replace(/[^\d]/g, ''), 10) || 0);
+            if (amount === '0') { alert('料金を確認できませんでした。'); return; }
+            let session;
+            try {
+                session = new ApplePaySession(3, {
+                    countryCode: 'JP', currencyCode: 'JPY',
+                    supportedNetworks: ['visa', 'masterCard', 'jcb', 'amex'],
+                    merchantCapabilities: ['supports3DS'],
+                    total: { label: 'IDS', amount: amount }
+                });
+            } catch (e) {
+                alert('Apple Pay をご利用いただけませんでした。\n別のお支払い方法でお試しください。');
+                return;
+            }
+            // Apple から求められる「マーチャント検証」を検証サーバーに代行してもらう
+            session.onvalidatemerchant = function (ev) {
+                fetch(IDS_PAY.cfg.apayValidateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ validationURL: ev.validationURL }) })
+                    .then(function (r) { if (!r.ok) throw new Error('validate ' + r.status); return r.json(); })
+                    .then(function (ms) { session.completeMerchantValidation(ms); })
+                    .catch(function (e) {
+                        console.warn('Apple Pay マーチャント検証エラー', e);
+                        try { session.abort(); } catch (x) {}
+                        alert('Apple Pay を開始できませんでした。\n別のお支払い方法でお試しください。');
+                    });
+            };
+            session.onpaymentauthorized = function (ev) {
+                let token = '';
+                try { token = btoa(unescape(encodeURIComponent(JSON.stringify(ev.payment.token.paymentData)))); } catch (e) {}
+                if (!token) { session.completePayment(ApplePaySession.STATUS_FAILURE); return; }
+                submitBooking('', {
+                    token: token,
+                    done: function (ok) {
+                        try { session.completePayment(ok ? ApplePaySession.STATUS_SUCCESS : ApplePaySession.STATUS_FAILURE); } catch (e) {}
+                    }
+                });
+            };
+            session.begin();
         }
 
         function idsGpayCardMethod(withToken) {
@@ -1518,14 +1595,17 @@
             document.head.appendChild(s);
         }
 
-        // お支払い方法が Google Pay のときは「予約確定」の代わりに Google Pay ボタンを出す
+        // お支払い方法が Google Pay / Apple Pay のときは「予約確定」の代わりにそのボタンを出す
         function idsOnPayMethodChange() {
             const sel = document.getElementById('paymentMethod');
             const isG = !!(sel && sel.value === 'googlepay');
+            const isA = !!(sel && sel.value === 'applepay');
             const btn = document.getElementById('bookingSubmitBtn');
             const wrap = document.getElementById('gpayBtnWrap');
-            if (btn) btn.style.display = isG ? 'none' : '';
+            const awrap = document.getElementById('apayBtnWrap');
+            if (btn) btn.style.display = (isG || isA) ? 'none' : '';
             if (wrap) wrap.style.display = isG ? '' : 'none';
+            if (awrap) awrap.style.display = isA ? '' : 'none';
         }
 
         // Google Payの支払いシートを開く前に入力内容を確認する（submitBooking と同じ条件）
@@ -1576,6 +1656,7 @@
             <div id="idsOverlayNote" style="font-size:0.85rem;color:#999;margin-top:16px"></div>
         </div>
     </div>
-    <style>@keyframes idsSpin{to{transform:rotate(360deg)}}</style>
+    <style>@keyframes idsSpin{to{transform:rotate(360deg)}}
+        .ids-apay-btn{-webkit-appearance:-apple-pay-button;-apple-pay-button-type:pay;-apple-pay-button-style:black;display:block;width:100%;height:48px;border-radius:8px;cursor:pointer}</style>
 </body>
 </html>
