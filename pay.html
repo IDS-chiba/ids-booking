@@ -23,6 +23,8 @@
   .btn{display:block;width:100%;margin-top:22px;background:#667eea;color:#fff;border:none;border-radius:8px;padding:14px;font-size:1rem;cursor:pointer}
   .btn:disabled{background:#aab}
   #gpayWrap{margin-top:22px;height:48px}
+  #apayWrap{margin-top:22px}
+  .apay-btn{-webkit-appearance:-apple-pay-button;-apple-pay-button-type:pay;-apple-pay-button-style:black;display:block;width:100%;height:48px;border-radius:8px;cursor:pointer}
   .note{font-size:.8rem;color:#999;margin-top:14px;line-height:1.6;text-align:center}
   .msg{text-align:center;line-height:1.9;color:#555}
   .msg .icon{width:64px;height:64px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:bold}
@@ -58,10 +60,12 @@
       <label class="m"><input type="radio" name="method" value="credit" checked> クレジットカード</label>
       <label class="m"><input type="radio" name="method" value="paypay"> PayPay</label>
       <label class="m" id="mGpay" style="display:none"><input type="radio" name="method" value="googlepay"> Google Pay</label>
+      <label class="m" id="mApay" style="display:none"><input type="radio" name="method" value="applepay"> Apple Pay</label>
     </div>
 
     <button type="button" class="btn" id="payBtn">お支払いへ進む</button>
     <div id="gpayWrap" style="display:none"></div>
+    <div id="apayWrap" style="display:none"><div class="apay-btn" id="apayBtn" role="button" lang="ja" aria-label="Apple Pay で支払う"></div></div>
     <p class="note" id="note">クレジットカード・PayPay は、決済会社（fincode by GMO）の画面に移動してお支払いいただきます。</p>
   </div>
 
@@ -111,9 +115,10 @@
   }
 
   function syncButtons() {
-    var g = method() === 'googlepay';
-    $('payBtn').style.display = g ? 'none' : '';
-    $('gpayWrap').style.display = g ? '' : 'none';
+    var m = method();
+    $('payBtn').style.display = (m === 'googlepay' || m === 'applepay') ? 'none' : '';
+    $('gpayWrap').style.display = m === 'googlepay' ? '' : 'none';
+    $('apayWrap').style.display = m === 'applepay' ? '' : 'none';
   }
 
   function validate() {
@@ -196,6 +201,57 @@
     document.head.appendChild(s);
   }
 
+  // ---- Apple Pay（★2026-12。設定が trial のときは URL に &paytest=1 を付けた人だけに表示）----
+  function apayAllowed() {
+    var a = info && info.apay;
+    if (!a || !a.validateUrl || a.mode === 'off') return false;
+    if (a.mode === 'on') return true;
+    return /[?&]paytest=1/.test(location.search);
+  }
+  function initApay() {
+    try {
+      if (!apayAllowed() || !window.ApplePaySession || !ApplePaySession.canMakePayments()) return;
+    } catch (e) { return; }
+    $('mApay').style.display = '';
+    $('apayBtn').addEventListener('click', onApay);
+  }
+  function onApay() {
+    var v = validate(); if (!v) return;
+    var session;
+    try {
+      session = new ApplePaySession(3, {
+        countryCode: 'JP', currencyCode: 'JPY',
+        supportedNetworks: ['visa', 'masterCard', 'jcb', 'amex'],
+        merchantCapabilities: ['supports3DS'],
+        total: { label: 'IDS', amount: String(info.amount) }
+      });
+    } catch (e) { alert('Apple Pay をご利用いただけませんでした。別のお支払い方法でお試しください。'); return; }
+    // Apple から求められる「マーチャント検証」を検証サーバーに代行してもらう
+    session.onvalidatemerchant = function (ev) {
+      fetch(info.apay.validateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ validationURL: ev.validationURL }) })
+        .then(function (r) { if (!r.ok) throw new Error('validate ' + r.status); return r.json(); })
+        .then(function (ms) { session.completeMerchantValidation(ms); })
+        .catch(function () {
+          try { session.abort(); } catch (x) {}
+          alert('Apple Pay を開始できませんでした。別のお支払い方法でお試しください。');
+        });
+    };
+    session.onpaymentauthorized = function (ev) {
+      var token = '';
+      try { token = btoa(unescape(encodeURIComponent(JSON.stringify(ev.payment.token.paymentData)))); } catch (e) {}
+      if (!token) { session.completePayment(ApplePaySession.STATUS_FAILURE); return; }
+      overlay(true);
+      post({ name: v.name, email: v.email, method: 'applepay', apayToken: token }).then(function (res) {
+        session.completePayment(res && res.status === 'PAID' ? ApplePaySession.STATUS_SUCCESS : ApplePaySession.STATUS_FAILURE);
+        handle(res);
+      }).catch(function () {
+        session.completePayment(ApplePaySession.STATUS_FAILURE);
+        fail();
+      });
+    };
+    session.begin();
+  }
+
   // ---- 読み込み ----
   if (!linkId) { showStatus('notfound'); return; }
   fetch(API + '?action=paylink_info&l=' + encodeURIComponent(linkId), { cache: 'no-store' })
@@ -210,6 +266,7 @@
       $('form').style.display = '';
       syncButtons();
       initGpay();
+      initApay();
     })
     .catch(function () { showMsg('ng', '読み込みに失敗しました', 'ページを再読み込みしてください。'); });
 })();
