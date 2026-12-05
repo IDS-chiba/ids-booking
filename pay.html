@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>お支払い - IDS</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Sans',sans-serif;background:#f7f8fc;color:#333;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px}
+  .card{background:#fff;border-radius:14px;box-shadow:0 6px 30px rgba(0,0,0,0.08);padding:32px 24px;max-width:480px;width:100%}
+  .brand{text-align:center;color:#667eea;font-weight:bold;letter-spacing:.04em;margin-bottom:18px}
+  h1{font-size:1.35rem;text-align:center;margin-bottom:18px}
+  .sum{background:#f5f6ff;border-radius:10px;padding:16px;text-align:center;margin-bottom:20px}
+  .purpose{font-size:1rem;color:#444}
+  .amount{font-size:2rem;font-weight:bold;color:#333;margin-top:4px}
+  .exp{font-size:.8rem;color:#999;margin-top:6px}
+  label.f{display:block;font-size:.88rem;color:#555;margin:14px 0 6px}
+  input[type=text],input[type=email]{width:100%;padding:12px;border:1px solid #ccd;border-radius:8px;font-size:1rem}
+  .methods{display:flex;flex-direction:column;gap:8px}
+  .m{display:flex;align-items:center;gap:10px;border:1px solid #dde;border-radius:8px;padding:12px;cursor:pointer;font-size:.97rem}
+  .m input{width:18px;height:18px}
+  .btn{display:block;width:100%;margin-top:22px;background:#667eea;color:#fff;border:none;border-radius:8px;padding:14px;font-size:1rem;cursor:pointer}
+  .btn:disabled{background:#aab}
+  #gpayWrap{margin-top:22px;height:48px}
+  .note{font-size:.8rem;color:#999;margin-top:14px;line-height:1.6;text-align:center}
+  .msg{text-align:center;line-height:1.9;color:#555}
+  .msg .icon{width:64px;height:64px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:bold}
+  .msg h2{font-size:1.25rem;margin-bottom:10px}
+  .foot{font-size:.8rem;color:#999;text-align:center;margin-top:22px;line-height:1.6}
+  #overlay{display:none;position:fixed;inset:0;background:rgba(255,255,255,.92);z-index:10;align-items:center;justify-content:center;text-align:center}
+  .spin{width:46px;height:46px;margin:0 auto 16px;border:4px solid #e3e6f5;border-top-color:#667eea;border-radius:50%;animation:s .9s linear infinite}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand">IDS（Inohana Dance Studio）</div>
+
+  <div id="loading" class="msg">読み込み中…</div>
+
+  <div id="form" style="display:none">
+    <h1>お支払い</h1>
+    <div class="sum">
+      <div class="purpose" id="purpose"></div>
+      <div class="amount" id="amount"></div>
+      <div class="exp" id="exp"></div>
+    </div>
+
+    <label class="f" for="name">お名前</label>
+    <input type="text" id="name" autocomplete="name" maxlength="50">
+
+    <label class="f" for="email">メールアドレス（確認メールをお送りします）</label>
+    <input type="email" id="email" autocomplete="email">
+
+    <label class="f">お支払い方法</label>
+    <div class="methods">
+      <label class="m"><input type="radio" name="method" value="credit" checked> クレジットカード</label>
+      <label class="m"><input type="radio" name="method" value="paypay"> PayPay</label>
+      <label class="m" id="mGpay" style="display:none"><input type="radio" name="method" value="googlepay"> Google Pay</label>
+    </div>
+
+    <button type="button" class="btn" id="payBtn">お支払いへ進む</button>
+    <div id="gpayWrap" style="display:none"></div>
+    <p class="note" id="note">クレジットカード・PayPay は、決済会社（fincode by GMO）の画面に移動してお支払いいただきます。</p>
+  </div>
+
+  <div id="msg" class="msg" style="display:none"></div>
+
+  <p class="foot">お問い合わせ: inohanadancestudio@gmail.com<br>公式LINE: @761kdklp</p>
+</div>
+
+<div id="overlay"><div><div class="spin"></div><div>お支払いの準備をしています…</div></div></div>
+
+<script>
+(function () {
+  var API = 'https://script.google.com/macros/s/AKfycbxGqiE8TQ2lxd1Uj54aLhd9v90APlJoITPOXmUrNJ0o6J3I8Iq8rSKETBddWLrOB2PyoQ/exec';
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var linkId = '';
+  try { linkId = new URLSearchParams(location.search).get('l') || ''; } catch (e) {}
+  var info = null, gpay = null;
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function yen(n) { return '¥' + Number(n || 0).toLocaleString('ja-JP'); }
+  function overlay(on) { $('overlay').style.display = on ? 'flex' : 'none'; }
+
+  function showMsg(kind, title, body) {
+    var color = kind === 'ok' ? '#4CAF50' : '#ff9800';
+    var icon = kind === 'ok' ? '&#10003;' : '!';
+    $('loading').style.display = 'none';
+    $('form').style.display = 'none';
+    $('msg').style.display = '';
+    $('msg').innerHTML = '<div class="icon" style="color:' + color + ';background:' + color + '1a">' + icon + '</div>'
+      + '<h2 style="color:' + color + '">' + esc(title) + '</h2><p>' + body + '</p>';
+  }
+
+  function showStatus(st) {
+    if (st === 'paid') return showMsg('ok', 'お支払いは完了しています', 'ありがとうございました。');
+    if (st === 'expired') return showMsg('ng', 'リンクの有効期限が切れています', 'お手数ですが、IDSまでお問い合わせください。');
+    if (st === 'void') return showMsg('ng', 'このリンクは無効です', 'お手数ですが、IDSまでお問い合わせください。');
+    if (st === 'unavailable') return showMsg('ng', '現在お支払いを受け付けていません', '時間をおいて、もう一度お試しください。');
+    return showMsg('ng', 'リンクが見つかりません', 'URLが途中で切れていないかご確認ください。<br>解決しない場合は、IDSまでお問い合わせください。');
+  }
+
+  function method() {
+    var r = document.querySelector('input[name="method"]:checked');
+    return r ? r.value : 'credit';
+  }
+
+  function syncButtons() {
+    var g = method() === 'googlepay';
+    $('payBtn').style.display = g ? 'none' : '';
+    $('gpayWrap').style.display = g ? '' : 'none';
+  }
+
+  function validate() {
+    var name = $('name').value.trim(), email = $('email').value.trim();
+    if (!name) { alert('お名前を入力してください。'); return null; }
+    if (!EMAIL_RE.test(email)) { alert('メールアドレスの形式をご確認ください。'); return null; }
+    return { name: name, email: email };
+  }
+
+  function post(params) {
+    var body = new URLSearchParams();
+    body.append('action', 'paylink_pay');
+    body.append('l', linkId);
+    for (var k in params) body.append(k, params[k]);
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() })
+      .then(function (r) { return r.json(); });
+  }
+
+  function handle(res) {
+    if (res.status === 'REDIRECT' && res.__redirect) { location.href = res.__redirect; return; }
+    overlay(false); $('payBtn').disabled = false;
+    if (res.status === 'PAID') return showMsg('ok', 'お支払いを受け付けました', 'ありがとうございます。<br>確認のメールを数分以内にお送りします。');
+    if (res.status === 'INVALID' || res.status === 'PAYMENT_FAILED') { alert(res.message || 'お支払いを完了できませんでした。'); return; }
+    if (res.status === 'ERROR') { alert(res.message || 'エラーが発生しました。'); return; }
+    showStatus(res.status);
+  }
+
+  function fail() {
+    overlay(false); $('payBtn').disabled = false;
+    alert('通信に失敗しました。もう一度お試しください。');
+  }
+
+  $('payBtn').addEventListener('click', function () {
+    var v = validate(); if (!v) return;
+    $('payBtn').disabled = true; overlay(true);
+    post({ name: v.name, email: v.email, method: method() }).then(handle).catch(fail);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="method"]'), function (r) { r.addEventListener('change', syncButtons); });
+
+  // ---- Google Pay ----
+  function cardMethod(withToken) {
+    var m = { type: 'CARD', parameters: { allowedAuthMethods: ['PAN_ONLY'], allowedCardNetworks: ['VISA', 'MASTERCARD', 'JCB', 'AMEX', 'DISCOVER'] } };
+    if (withToken) m.tokenizationSpecification = { type: 'PAYMENT_GATEWAY', parameters: { gateway: 'fincode', gatewayMerchantId: info.gpay.shopId } };
+    return m;
+  }
+  function onGpay() {
+    var v = validate(); if (!v || !gpay) return;
+    var merchantInfo = { merchantName: 'IDS（Inohana Dance Studio）' };
+    if (info.gpay.merchantId) merchantInfo.merchantId = info.gpay.merchantId;
+    gpay.loadPaymentData({
+      apiVersion: 2, apiVersionMinor: 0,
+      allowedPaymentMethods: [cardMethod(true)],
+      transactionInfo: { currencyCode: 'JPY', countryCode: 'JP', totalPriceStatus: 'FINAL', totalPrice: String(info.amount) },
+      merchantInfo: merchantInfo
+    }).then(function (pd) {
+      var token = pd && pd.paymentMethodData && pd.paymentMethodData.tokenizationData && pd.paymentMethodData.tokenizationData.token;
+      if (!token) { alert('Google Pay の情報を取得できませんでした。'); return; }
+      overlay(true);
+      post({ name: v.name, email: v.email, method: 'googlepay', gpayToken: btoa(unescape(encodeURIComponent(token))) }).then(handle).catch(fail);
+    }).catch(function (err) {
+      if (err && err.statusCode === 'CANCELED') return;
+      alert('Google Pay をご利用いただけませんでした。別のお支払い方法でお試しください。');
+    });
+  }
+  function initGpay() {
+    if (!info.gpay || !info.gpay.enabled) return;
+    var s = document.createElement('script');
+    s.src = 'https://pay.google.com/gp/p/js/pay.js'; s.async = true;
+    s.onload = function () {
+      try {
+        gpay = new google.payments.api.PaymentsClient({ environment: info.gpay.env === 'PRODUCTION' ? 'PRODUCTION' : 'TEST' });
+        gpay.isReadyToPay({ apiVersion: 2, apiVersionMinor: 0, allowedPaymentMethods: [cardMethod(false)] }).then(function (r) {
+          if (!r || !r.result) return;
+          $('mGpay').style.display = '';
+          $('gpayWrap').appendChild(gpay.createButton({ onClick: onGpay, buttonType: 'pay', buttonLocale: 'ja', buttonSizeMode: 'fill', buttonColor: 'black' }));
+        }).catch(function () {});
+      } catch (e) {}
+    };
+    document.head.appendChild(s);
+  }
+
+  // ---- 読み込み ----
+  if (!linkId) { showStatus('notfound'); return; }
+  fetch(API + '?action=paylink_info&l=' + encodeURIComponent(linkId), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.status !== 'open') { showStatus(res.status); return; }
+      info = res;
+      $('purpose').textContent = res.purpose;
+      $('amount').textContent = yen(res.amount);
+      $('exp').textContent = 'お支払い期限：' + res.expiresAt;
+      $('loading').style.display = 'none';
+      $('form').style.display = '';
+      syncButtons();
+      initGpay();
+    })
+    .catch(function () { showMsg('ng', '読み込みに失敗しました', 'ページを再読み込みしてください。'); });
+})();
+</script>
+</body>
+</html>
