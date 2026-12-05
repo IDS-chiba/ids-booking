@@ -79,6 +79,8 @@
   var linkId = '';
   try { linkId = new URLSearchParams(location.search).get('l') || ''; } catch (e) {}
   var info = null, gpay = null;
+  // ★Google Pay の審査用スクリーンショット撮影のため、?gpaypreview=1 でテスト表示する（実際の決済には使えない）
+  var gpayPreview = /[?&]gpaypreview=1/.test(location.search), gpayShop = '';
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
@@ -154,13 +156,13 @@
   // ---- Google Pay ----
   function cardMethod(withToken) {
     var m = { type: 'CARD', parameters: { allowedAuthMethods: ['PAN_ONLY'], allowedCardNetworks: ['VISA', 'MASTERCARD', 'JCB', 'AMEX', 'DISCOVER'] } };
-    if (withToken) m.tokenizationSpecification = { type: 'PAYMENT_GATEWAY', parameters: { gateway: 'fincode', gatewayMerchantId: info.gpay.shopId } };
+    if (withToken) m.tokenizationSpecification = { type: 'PAYMENT_GATEWAY', parameters: { gateway: 'fincode', gatewayMerchantId: gpayShop } };
     return m;
   }
   function onGpay() {
     var v = validate(); if (!v || !gpay) return;
     var merchantInfo = { merchantName: 'IDS（Inohana Dance Studio）' };
-    if (info.gpay.merchantId) merchantInfo.merchantId = info.gpay.merchantId;
+    if (!gpayPreview && info.gpay && info.gpay.merchantId) merchantInfo.merchantId = info.gpay.merchantId;
     gpay.loadPaymentData({
       apiVersion: 2, apiVersionMinor: 0,
       allowedPaymentMethods: [cardMethod(true)],
@@ -177,12 +179,13 @@
     });
   }
   function initGpay() {
-    if (!info.gpay || !info.gpay.enabled) return;
+    if (!gpayPreview && (!info.gpay || !info.gpay.enabled)) return;
+    gpayShop = (info.gpay && info.gpay.shopId) || 'preview';
     var s = document.createElement('script');
     s.src = 'https://pay.google.com/gp/p/js/pay.js'; s.async = true;
     s.onload = function () {
       try {
-        gpay = new google.payments.api.PaymentsClient({ environment: info.gpay.env === 'PRODUCTION' ? 'PRODUCTION' : 'TEST' });
+        gpay = new google.payments.api.PaymentsClient({ environment: (!gpayPreview && info.gpay && info.gpay.env === 'PRODUCTION') ? 'PRODUCTION' : 'TEST' });
         gpay.isReadyToPay({ apiVersion: 2, apiVersionMinor: 0, allowedPaymentMethods: [cardMethod(false)] }).then(function (r) {
           if (!r || !r.result) return;
           $('mGpay').style.display = '';
