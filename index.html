@@ -1458,7 +1458,7 @@
         function idsLoadPayConfig() {
             fetch(API_URL + '?action=pay_config', { cache: 'no-store' })
                 .then(function (r) { return r.json(); })
-                .then(function (cfg) { IDS_PAY.cfg = cfg; idsInitGooglePay(); idsInitApplePay(); })
+                .then(function (cfg) { IDS_PAY.cfg = cfg; idsInitGooglePay(); idsInitApplePay(); idsInitAmazonPay(); })
                 .catch(function () {});
         }
 
@@ -1473,6 +1473,27 @@
                 } catch (e) { return false; }
             }
             return false;
+        }
+
+        // ★2026-12 Amazon Pay：決済URLからAmazonの画面へ移動（trial は ?paytest=1 の人だけ）
+        function idsInitAmazonPay() {
+            const c = IDS_PAY.cfg;
+            if (!c) return;
+            let ok = c.amazonpay === 'on';
+            if (c.amazonpay === 'trial') {
+                try {
+                    if (/[?&]paytest=1/.test(location.search)) sessionStorage.setItem('ids_paytest', '1');
+                    ok = sessionStorage.getItem('ids_paytest') === '1';
+                } catch (e) { ok = false; }
+            }
+            if (!ok) return;
+            const sel = document.getElementById('paymentMethod');
+            if (sel && !sel.querySelector('option[value="amazonpay"]')) {
+                const o = document.createElement('option');
+                o.value = 'amazonpay';
+                o.textContent = 'Amazon Pay';
+                sel.appendChild(o);
+            }
         }
 
         // ★2026-12 Apple Pay：表示してよいか（trial は ?paytest=1 の人だけ）
