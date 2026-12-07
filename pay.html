@@ -61,12 +61,13 @@
       <label class="m"><input type="radio" name="method" value="paypay"> PayPay</label>
       <label class="m" id="mGpay" style="display:none"><input type="radio" name="method" value="googlepay"> Google Pay</label>
       <label class="m" id="mApay" style="display:none"><input type="radio" name="method" value="applepay"> Apple Pay</label>
+      <label class="m" id="mAmzn" style="display:none"><input type="radio" name="method" value="amazonpay"> Amazon Pay</label>
     </div>
 
     <button type="button" class="btn" id="payBtn">お支払いへ進む</button>
     <div id="gpayWrap" style="display:none"></div>
     <div id="apayWrap" style="display:none"><div class="apay-btn" id="apayBtn" role="button" lang="ja" aria-label="Apple Pay で支払う"></div></div>
-    <p class="note" id="note">クレジットカード・PayPay は、決済会社（fincode by GMO）の画面に移動してお支払いいただきます。</p>
+    <p class="note" id="note">クレジットカード・PayPay・Amazon Pay は、決済会社（fincode by GMO）の画面に移動してお支払いいただきます。</p>
   </div>
 
   <div id="msg" class="msg" style="display:none"></div>
@@ -252,6 +253,12 @@
     session.begin();
   }
 
+  // ---- Amazon Pay（★2026-12。決済URLからAmazonの画面へ移動。trial のときは &paytest=1 の人だけ）----
+  function initAmazon() {
+    var m = info && info.amazonpay;
+    if (m === 'on' || (m === 'trial' && /[?&]paytest=1/.test(location.search))) $('mAmzn').style.display = '';
+  }
+
   // ---- 読み込み ----
   if (!linkId) { showStatus('notfound'); return; }
   fetch(API + '?action=paylink_info&l=' + encodeURIComponent(linkId), { cache: 'no-store' })
@@ -267,6 +274,7 @@
       syncButtons();
       initGpay();
       initApay();
+      initAmazon();
     })
     .catch(function () { showMsg('ng', '読み込みに失敗しました', 'ページを再読み込みしてください。'); });
 })();
