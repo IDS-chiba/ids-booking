@@ -184,8 +184,17 @@
       alert('Google Pay をご利用いただけませんでした。別のお支払い方法でお試しください。');
     });
   }
+  // ★2026-12 Androidのアプリ内ブラウザ（LINE・Gmail等のWebView）では Google Pay が動かないので出さずに案内する
+  function inAndroidWebView() {
+    var ua = navigator.userAgent || '';
+    return /Android/.test(ua) && (/; wv\)/.test(ua) || /\bLine\//i.test(ua) || /FBAN|FBAV|Instagram/.test(ua));
+  }
   function initGpay() {
     if (!gpayPreview && (!info.gpay || !info.gpay.enabled)) return;
+    if (inAndroidWebView()) {
+      $('note').innerHTML += '<br>※Google Pay をお使いの場合は、右上のメニューから「ブラウザで開く」を選び、Chrome などで開き直してください。';
+      return;
+    }
     gpayShop = (info.gpay && info.gpay.shopId) || 'preview';
     var s = document.createElement('script');
     s.src = 'https://pay.google.com/gp/p/js/pay.js'; s.async = true;
